@@ -236,6 +236,37 @@ input[type=file]{font-size:14px;max-width:100%}
 .mrec .cnt{font:500 11.5px var(--mono);color:var(--muted);text-align:right}
 .infill-box{border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px}
 .infill-list{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:13px}
+
+:root{--bm-low:#D9544B;--bm-mid:#E2A52F;--bm-high:#38A56A;--bm-base:#DCE3DF;--bm-edge:#FFFFFF}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bm-low:#F2766D;--bm-mid:#E3A83F;--bm-high:#4CC38A;--bm-base:#43544C;--bm-edge:#151D1A}}
+:root[data-theme="dark"]{--bm-low:#F2766D;--bm-mid:#E3A83F;--bm-high:#4CC38A;--bm-base:#43544C;--bm-edge:#151D1A}
+.bodymap{display:block;width:100%;max-width:440px;height:auto;margin:0 auto;overflow:visible;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.bodymap .bm-base{fill:var(--bm-base);stroke:var(--bm-base);stroke-width:1}
+.bodymap .bm-m{stroke:var(--bm-edge);stroke-width:1.5;stroke-linejoin:round;cursor:pointer;outline:none}
+.bodymap .bm-m.sel path{stroke:var(--fg);stroke-width:2.2}
+.bodymap .bm-m:focus-visible path{stroke:var(--accent);stroke-width:3}
+.bodymap .bm-label{font:600 13px var(--mono);fill:var(--muted)}
+.bm-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 9px;font:500 10.5px var(--mono);color:var(--muted)}
+.bm-legend span{display:inline-flex;align-items:center;gap:5px}
+.bm-legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.bm-gradient{height:7px;border-radius:6px;background:linear-gradient(90deg,var(--bm-low) 0%,var(--bm-mid) 50%,color-mix(in srgb,var(--bm-high) 80%,var(--bm-mid)) 80%,var(--bm-high) 100%)}
+.bm-detail{background:var(--surface-2);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.bm-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.bm-stats div{min-width:0}
+.bm-stats dt{font:12px/1.3 var(--body);color:var(--muted)}
+.bm-stats dd{margin:3px 0 0;font:600 14px/1.3 var(--mono);overflow-wrap:anywhere}
+.bm-workout{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding-bottom:2px}
+.bm-workout[open]{padding-bottom:12px}
+.bm-workout .bodymap{max-width:370px;margin-top:8px}
+.bm-inner{display:flex;flex-direction:column;gap:10px}
+.nutri-prompt{margin:0;background:var(--warn-soft);color:var(--fg);border-radius:10px;padding:10px 12px;font-size:14px}
+.nutri-form select{font-family:var(--body);font-size:14px}
+.nutri-form{display:flex;flex-direction:column;gap:12px}
+.nutri-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.nutri-stats div{background:var(--surface-2);border-radius:8px;padding:8px 4px;text-align:center;min-width:0}
+.nutri-stats strong{display:block;font:700 17px/1.2 var(--display)}
+.nutri-stats span{display:block;font:11px/1.3 var(--mono);color:var(--muted);margin-top:2px}
+.nutri-result{display:flex;flex-direction:column;gap:10px}
 </style>
 </head>
 <body>
@@ -425,6 +456,225 @@ var FIELD_LABEL={weight:'Weight (lb)',sleepH:'Sleep (hours)',sleepScore:'Sleep s
 var FIELD_ORDER=['weight','sleepH','sleepScore','hrv','rhr','steps','activeKcal'];
 
 
+/* ---------- goal-based nutrition ---------- */
+var NUTRI_ACT={
+  sedentary:{label:'Sedentary — little or no exercise',f:1.2},
+  light:{label:'Lightly active — exercise 1–3 days/week',f:1.375},
+  moderate:{label:'Moderately active — exercise 3–5 days/week',f:1.55},
+  very:{label:'Very active — exercise 6–7 days/week',f:1.725},
+  extra:{label:'Extra active — hard training or physical job',f:1.9}
+};
+function defaultNutrition(){
+  return {mode:'auto',objective:'cut',weight:250,goal:220,height:null,age:null,sex:'male',activity:'',weightSig:null};
+}
+function nutriValid(k,v){
+  if(v==null||!isFinite(v))return false;
+  if(k==='weight'||k==='goal')return v>=70&&v<=800;
+  if(k==='height')return v>=36&&v<=96;
+  if(k==='age')return v>=18&&v<=120&&Number.isInteger(v);
+  return false;
+}
+function nutriWeights(){
+  var out=[],today=todayStr();
+  Object.keys(state.days).sort().forEach(function(d){
+    var v=(state.days[d].health||{}).weight;
+    if(d<=today&&typeof v==='number'&&isFinite(v)&&v>=70&&v<=800)out.push({date:d,v:v,sub:fmtShort(d)});
+  });
+  return out;
+}
+function nutriWeightSig(){return JSON.stringify(nutriWeights().map(function(p){return [p.date,p.v];}));}
+function nutriCurrentWeight(){
+  var n=state.nutrition||defaultNutrition(),ws=nutriWeights(),last=ws.length?ws[ws.length-1]:null;
+  if(last&&n.weightSig!==nutriWeightSig())return {v:last.v,date:last.date,logged:true};
+  return {v:n.weight,date:null,logged:false};
+}
+function nutriFloor(sex){return sex==='female'?1200:1800;}
+function calcNutrition(){
+  var n=state.nutrition||defaultNutrition(),w=nutriCurrentWeight(),missing=[];
+  if(!nutriValid('weight',w.v))missing.push('current weight');
+  if(!nutriValid('goal',n.goal))missing.push('goal weight');
+  if(!nutriValid('height',n.height))missing.push('height');
+  if(!nutriValid('age',n.age))missing.push('age');
+  if(['male','female'].indexOf(n.sex)<0)missing.push('sex');
+  if(!NUTRI_ACT[n.activity])missing.push('activity level');
+  if(missing.length)return {ready:false,missing:missing,weight:w};
+  var kg=w.v*0.45359237,cm=n.height*2.54;
+  var bmr=10*kg+6.25*cm-5*n.age+(n.sex==='male'?5:-161);
+  var tdee=bmr*NUTRI_ACT[n.activity].f;
+  var k=tdee,notes=[],reached=false,mismatch=false;
+  if(n.objective==='cut'){
+    if(w.v<=n.goal){reached=true;notes.push('You are at or below your goal weight, so these targets are set to maintenance. Change your objective or goal weight above.');}
+    else{
+      // Aim for the middle of 0.75–1% of body weight per week; approximately 3,500 kcal per lb.
+      var desired=w.v*0.00875*3500/7,deficit=desired,cap=tdee*0.25;
+      if(deficit>cap){deficit=cap;notes.push('Deficit capped at 25% of maintenance to help protect muscle, so weekly loss may be slower than 0.75–1%.');}
+      k=tdee-deficit;
+      var floor=nutriFloor(n.sex);
+      if(k<floor){k=floor;notes.push('Calories raised to the minimum of '+thou(floor)+' kcal per day.');}
+    }
+  }else if(n.objective==='gain'){
+    if(w.v>=n.goal){reached=w.v===n.goal;mismatch=w.v>n.goal;notes.push(w.v>n.goal?'Your goal weight is below your current weight. Targets are set to maintenance; update your goal weight to calculate a gain.':'You have reached your goal weight, so targets are set to maintenance.');}
+    else{
+      var surplus=Math.min(tdee*0.1,w.v*0.005*3500/7,500);
+      k=tdee+surplus;
+    }
+  }
+  if(n.objective!=='cut'&&k<nutriFloor(n.sex)){k=nutriFloor(n.sex);notes.push('Calories set to the minimum of '+thou(k)+' kcal per day.');}
+  k=Math.round(k);
+  if(n.objective==='cut'&&!reached){
+    // Keep any rounding from pushing the deficit past 25%.
+    k=Math.max(k,Math.ceil(tdee*0.75),nutriFloor(n.sex));
+  }
+  var p=Math.round(n.goal),f=Math.round(n.goal*0.35);
+  var c=Math.round((k-p*4-f*9)/4);
+  if(c<0){
+    f=Math.round(n.goal*0.3);
+    c=Math.round((k-p*4-f*9)/4);
+  }
+  if(c<0){
+    p=Math.max(0,Math.floor((k-f*9)/4));
+    c=0;
+    notes.push('Protein was reduced to fit this calorie target. Check your weight goals or use a manual override.');
+  }
+  var change=(tdee-k)*7/3500;
+  var projected=null,weeks=null;
+  if(n.objective==='cut'&&!reached&&change>0)weeks=(w.v-n.goal)/change;
+  if(n.objective==='gain'&&!reached&&!mismatch&&change<0)weeks=(n.goal-w.v)/(-change);
+  if(weeks!=null)projected=addDays(todayStr(),Math.ceil(weeks*7));
+  return {ready:true,weight:w,bmr:Math.round(bmr),tdee:Math.round(tdee),targets:{k:k,p:p,c:c,f:f},change:change,weeks:weeks,projected:projected,notes:notes,reached:reached};
+}
+function activeTargets(){
+  if(state.nutrition&&state.nutrition.mode!=='manual'){
+    var c=calcNutrition();if(c.ready)return c.targets;
+  }
+  return state.macroT;
+}
+function nutriDate(s){return parse(s).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});}
+function nutriResult(){
+  var n=state.nutrition,c=calcNutrition(),manual=n.mode==='manual';
+  var h='';
+  if(manual)h+='<p class="note"><strong>Manual targets are active:</strong> '+thou(state.macroT.k)+' kcal · P '+state.macroT.p+' g · C '+state.macroT.c+' g · F '+state.macroT.f+' g. Edit grams or percentages under Daily targets below.</p>';
+  if(!c.ready){
+    h+='<p class="nutri-prompt" role="status"><strong>Enter your '+esc(c.missing.length>1?c.missing.slice(0,-1).join(', ')+' and '+c.missing[c.missing.length-1]:c.missing[0])+'</strong> to calculate goal-based calories and macros.'+(manual?'':' Until then, Fuel uses your existing targets ('+thou(state.macroT.k)+' kcal · P '+state.macroT.p+' g).')+'</p>';
+    return h;
+  }
+  var T=c.targets;
+  h+=manual?'<p class="label">Calculated targets (not active)</p>':'<p class="label">Active calculated targets</p>';
+  h+='<div class="nutri-stats"><div><strong>'+thou(T.k)+'</strong><span>kcal</span></div><div><strong>'+T.p+' g</strong><span>protein</span></div><div><strong>'+T.c+' g</strong><span>carbs</span></div><div><strong>'+T.f+' g</strong><span>fat</span></div></div>';
+  h+='<p class="note">Estimated maintenance: '+thou(c.tdee)+' kcal/day (Mifflin–St Jeor × '+NUTRI_ACT[n.activity].f+'). Using '+r1(c.weight.v)+' lb'+(c.weight.logged?' from '+esc(fmtShort(c.weight.date)):'')+'.'+
+    (Math.abs(c.tdee-T.k)>5?' '+(T.k<c.tdee?'Daily deficit: '+thou(c.tdee-T.k)+' kcal.':'Daily surplus: '+thou(T.k-c.tdee)+' kcal.'):'')+'</p>';
+  if(c.projected){
+    var rate=Math.abs(c.change);
+    h+='<p class="note"><strong>Expected '+(n.objective==='cut'?'loss':'gain')+': '+r1(rate)+' lb/week</strong> ('+(Math.round(rate/c.weight.v*1000)/10)+'% of body weight). Projected '+r1(n.goal)+' lb around <strong>'+esc(nutriDate(c.projected))+'</strong>, in about '+r1(c.weeks)+' weeks. This is a linear estimate and updates with new weigh-ins.</p>';
+  }else if(n.objective==='maintain'){
+    h+='<p class="note">Maintenance targets are designed to keep your weight steady.</p>';
+  }
+  c.notes.forEach(function(t){h+='<p class="note">'+esc(t)+'</p>';});
+  h+='<p class="note mono">Protein 1 g and fat 0.35 g per lb of goal weight; carbs fill the remaining calories.</p>';
+  return h;
+}
+function nutritionCard(){
+  var n=state.nutrition,c=calcNutrition(),w=c.weight;
+  function ni(k,label,val,min,max,step,ph){
+    return '<div class="fl"><label class="label" for="nu-'+k+'">'+label+'</label><input class="fld" id="nu-'+k+'" type="number" inputmode="'+(k==='age'?'numeric':'decimal')+'" min="'+min+'" max="'+max+'" step="'+(step||'any')+'" value="'+(val==null?'':val)+'" placeholder="'+(ph||'')+'"></div>';
+  }
+  var ft=n.height!=null?Math.floor(n.height/12+1e-9):null,inch=n.height!=null?r1(n.height-ft*12):null;
+  var complete=c.ready;
+  var open=!complete||state.openD.nutri!==false;
+  return '<section class="card" id="nutritionCard" aria-label="Goal-based nutrition"><div><p class="label">Nutrition goal</p><h3>Calorie and macro plan</h3></div>'+
+    chipRow('numode',[['auto','Goal-based'],['manual','Manual override']],n.mode)+
+    '<div id="nuResult" class="nutri-result">'+nutriResult()+'</div>'+
+    '<details class="nutri-details" data-k="nutri"'+(open?' open':'')+'><summary class="sumline">Objective and body details</summary>'+
+    '<form id="nuForm" class="nutri-form" novalidate style="margin-top:10px">'+
+    '<div class="fl"><span class="label">Objective</span>'+chipRow('nuobj',[['cut','Cut'],['maintain','Maintain'],['gain','Gain']],n.objective)+'</div>'+
+    '<div class="fgrid">'+ni('weight','Current weight (lb)',w.v,70,800)+ni('goal','Goal weight (lb)',n.goal,70,800)+'</div>'+
+    '<div class="fgrid">'+ni('ft','Height (ft)',ft,3,8,1,'ft')+ni('in','Height (in)',inch,0,11.9,'any','in')+
+    ni('age','Age (years)',n.age,18,120,1,'Your age')+
+    '<div class="fl"><label class="label" for="nu-sex">Sex</label><select class="fld" id="nu-sex"><option value="male"'+(n.sex==='male'?' selected':'')+'>Male</option><option value="female"'+(n.sex==='female'?' selected':'')+'>Female</option></select></div></div>'+
+    '<p class="note">Enter your exact age; it is needed for the calorie estimate (the AFT prep section only uses the ages 32–36 bracket).</p>'+
+    '<div class="fl"><label class="label" for="nu-activity">Activity level</label><select class="fld" id="nu-activity"><option value="">Choose activity level…</option>'+
+    Object.keys(NUTRI_ACT).map(function(k){return '<option value="'+k+'"'+(n.activity===k?' selected':'')+'>'+esc(NUTRI_ACT[k].label)+'</option>';}).join('')+'</select></div>'+
+    '<p class="note">Current weight updates automatically from your latest Body check-in or imported weight. A weight entered here applies until you log a new or changed weigh-in.</p>'+
+    '<p id="nuError" class="note" role="alert" style="color:var(--bad)" hidden></p>'+
+    '<button type="submit" class="btn">Save and calculate</button></form></details></section>';
+}
+function readNutritionForm(showErrors){
+  var form=document.getElementById('nuForm');if(!form)return false;
+  function val(k){return String(document.getElementById('nu-'+k).value).trim();}
+  function number(k){var s=val(k);return s===''?null:Number(s);}
+  var errors=[],n=state.nutrition;
+  var weight=number('weight'),goal=number('goal'),age=number('age'),ft=number('ft'),inch=number('in');
+  var height=null;
+  if(ft!=null||inch!=null){
+    if(ft==null||ft<3||ft>8||(inch!=null&&(inch<0||inch>=12)))height=NaN;
+    else height=ft*12+(inch||0);
+  }
+  var checks=[['weight',weight,'Current weight (70–800 lb)'],['goal',goal,'Goal weight (70–800 lb)'],['height',height,'Height (feet, plus 0–11.9 inches)'],['age',age,'Age (whole years, 18–120)']];
+  var next=Object.assign({},n);
+  checks.forEach(function(c){
+    var k=c[0],v=c[1];
+    if(v!=null&&!nutriValid(k,v))errors.push(c[2]);
+    next[k]=v!=null&&nutriValid(k,v)?v:null;
+  });
+  if(errors.length&&showErrors){
+    var er=document.getElementById('nuError');er.textContent='Check these fields: '+errors.join('; ')+'.';er.hidden=false;return false;
+  }
+  if(errors.length){
+    // Do not discard previously saved values while the user is midway through typing.
+        checks.forEach(function(c){if(c[1]!=null&&!nutriValid(c[0],c[1]))next[c[0]]=n[c[0]];});
+    var er2=document.getElementById('nuError');if(er2){er2.textContent='Check these fields: '+errors.join('; ')+'.';er2.hidden=false;}
+  }else{
+    var er3=document.getElementById('nuError');if(er3)er3.hidden=true;
+  }
+  var prev=nutriCurrentWeight().v;
+  if(weight!==prev&&(weight==null||nutriValid('weight',weight))){
+        next.weightSig=nutriWeightSig();
+  }
+  next.sex=val('sex');next.activity=val('activity');
+  state.nutrition=next;
+  savePrefs();
+  return !errors.length;
+}
+function refreshNutritionForm(){
+  var res=document.getElementById('nuResult');if(res)res.innerHTML=nutriResult();
+  // Keep the visible daily meters consistent without replacing the form being edited.
+  var T=activeTargets();
+  var meters=document.getElementById('fuelMeters');
+  if(meters){
+    var t=macroTotals(getDay(state.day));
+    var bars=document.getElementById('fuelMeterBars');
+    if(bars)bars.innerHTML=bar4('Calories',t.k,T.k,'kcal',true)+bar4('Protein',t.p,T.p,'g',false)+bar4('Carbs',t.c,T.c,'g',true)+bar4('Fat',t.f,T.f,'g',true);
+  }
+}
+document.addEventListener('submit',function(ev){
+  if(ev.target&&ev.target.id==='nuForm'){
+    ev.preventDefault();
+    if(readNutritionForm(true)){render();toast(calcNutrition().ready?'Nutrition plan saved.':'Saved. Fill in the remaining fields to calculate targets.');}
+  }
+});
+document.addEventListener('change',function(ev){
+  var t=ev.target;
+  if(t&&t.id&&/^nu-/.test(t.id)&&document.getElementById('nuForm')&&document.getElementById('nuForm').contains(t)){
+    readNutritionForm(false);refreshNutritionForm();
+  }
+});
+function applyNutrition(p){
+  var d=defaultNutrition();
+  if(!p||typeof p!=='object'){state.nutrition=d;return;}
+  if(p.mode==='auto'||p.mode==='manual')d.mode=p.mode;
+  if(['cut','maintain','gain'].indexOf(p.objective)>-1)d.objective=p.objective;
+  ['weight','goal','height','age'].forEach(function(k){
+    if(Object.prototype.hasOwnProperty.call(p,k)){
+      if(p[k]===null)d[k]=null;
+      else if(typeof p[k]==='number'&&nutriValid(k,p[k]))d[k]=p[k];
+    }
+  });
+  if(p.sex==='male'||p.sex==='female')d.sex=p.sex;
+  if(typeof p.activity==='string'&&(p.activity===''||NUTRI_ACT[p.activity]))d.activity=p.activity;
+  if(typeof p.weightSig==='string')d.weightSig=p.weightSig;
+  state.nutrition=d;
+}
+
 /* ---------- state ---------- */
 var LS={
   get:function(k){try{return JSON.parse(localStorage.getItem(k));}catch(e){return null;}},
@@ -434,11 +684,12 @@ var LS={
 var state={
   tab:'habits',day:todayStr(),daysDb:[],daysLocal:{},days:{},hcfg:{off:[],custom:[],steps:8000,sleep:7},macroT:{k:2400,p:200,c:230,f:75},recipes:[],rsv:{},macroPct:null,plan:DEFAULT_PLAN.slice(),goals:[],hwin:30,gwin:'all',pview:'gains',importMsg:'',openD:{},eq:new Set(PRESETS.home.eq),skipOver:true,restOn:true,restMode:'auto',rest:null,minutes:45,focus:null,finisher:false,
   dbSessions:[],localSessions:[],sessions:[],loaded:true,loadNote:'',
-  draft:null,builderOpen:true,open:{},confirm:null,pgroup:'all',dbRange:'home',aftDb:[],aftLocal:[],aft:[],aftDate:'',aftTarget:80,aftConfirm:null,backupMsg:''
+  draft:null,builderOpen:true,open:{},confirm:null,pgroup:'all',nutrition:defaultNutrition(),bmSel:null,dbRange:'home',aftDb:[],aftLocal:[],aft:[],aftDate:'',aftTarget:80,aftConfirm:null,backupMsg:''
 };
 
 function applyPrefs(p){
   if(!p)return;
+  if(Object.prototype.hasOwnProperty.call(p,'nutrition'))applyNutrition(p.nutrition);
   if(Array.isArray(p.equipment))state.eq=new Set(p.equipment.filter(function(x){return ALL_GEAR.indexOf(x)>-1;}));
   if(typeof p.skipOver==='boolean')state.skipOver=p.skipOver;
   if(typeof p.restOn==='boolean')state.restOn=p.restOn;
@@ -617,7 +868,7 @@ function toast(msg){
 }
 
 /* ---------- storage (localStorage + JSON backup) ---------- */
-function prefsObj(){return {equipment:Array.from(state.eq),skipOver:state.skipOver,restOn:state.restOn,restMode:state.restMode,hcfg:state.hcfg,macroT:state.macroT,macroPct:state.macroPct,recipes:state.recipes,plan:state.plan,goals:state.goals,minutes:state.minutes,dbRange:state.dbRange,aftDate:state.aftDate,aftTarget:state.aftTarget};}
+function prefsObj(){return {equipment:Array.from(state.eq),skipOver:state.skipOver,restOn:state.restOn,restMode:state.restMode,hcfg:state.hcfg,macroT:state.macroT,macroPct:state.macroPct,recipes:state.recipes,plan:state.plan,goals:state.goals,minutes:state.minutes,dbRange:state.dbRange,aftDate:state.aftDate,aftTarget:state.aftTarget,nutrition:state.nutrition};}
 function savePrefs(){
   LS.set('hgl-prefs',prefsObj());
 }
@@ -666,6 +917,7 @@ function importBackup(text){
     state.backupMsg='That JSON does not look like a Health Log 2027 backup.';render();return;
   }
   if(data.prefs&&typeof data.prefs==='object'){
+    if(!Object.prototype.hasOwnProperty.call(data.prefs,'nutrition'))state.nutrition=defaultNutrition();
     applyPrefs(data.prefs);
     LS.set('hgl-prefs',prefsObj());
   }
@@ -767,7 +1019,7 @@ function builderHtml(){
     '<div><p class="label">Focus</p>'+chipRow('focus',FOCUS,cur)+
     '<p class="note" style="margin-top:8px">Next in your cycle: <strong>'+esc(FOCUS_LABEL[sg.g])+'</strong> (day '+sg.day+' of 4), last done '+age+'.</p>'+
     '<p class="note">'+cycleLine()+'</p>'+(function(){var pp=state.plan[dowOf(todayStr())];return pp&&pp!=='rest'?'<p class="note">Your weekly plan for today: <strong>'+esc((PLAN_OPTS.filter(function(o){return o[0]===pp;})[0]||[0,pp])[1])+'</strong>.</p>':'';})()+'</div>'+
-    '<div><p class="label">Time</p>'+chipRow('minutes',[[30,'30 min'],[45,'45 min'],[60,'60 min']],state.minutes)+'</div>'+
+     bodyMapHtml('workout')+'<div><p class="label">Time</p>'+chipRow('minutes',[[30,'30 min'],[45,'45 min'],[60,'60 min']],state.minutes)+'</div>'+
     '<div class="row"><button type="button" class="chip" data-act="finisher" aria-pressed="'+(state.finisher&&ropeOn)+'"'+(ropeOn?'':' disabled')+'>Conditioning finisher</button></div>'+
     (state.skipOver?'<p class="note">Overhead lifts are skipped. Change this in Gear.</p>':'')+
     '<button type="button" class="btn" data-act="build">'+(state.draft?'Rebuild session':'Build session')+'</button>'+
@@ -1259,12 +1511,13 @@ function macroTotals(day){
 
 /* habits */
 function allHabits(){
+  var AT=activeTargets();
   var off=state.hcfg.off||[];
   var out=HABITS.filter(function(h){return off.indexOf(h.id)<0;}).map(function(h){
     var n=h.name;
     if(h.id==='steps')n='Steps: '+thou(state.hcfg.steps)+'+';
     if(h.id==='sleep')n='Sleep: '+state.hcfg.sleep+'+ hours';
-    if(h.id==='protein')n='Protein: '+state.macroT.p+' g';
+    if(h.id==='protein')n='Protein: '+AT.p+' g';
     return Object.assign({},h,{name:n});
   });
   (state.hcfg.custom||[]).forEach(function(c){out.push({id:c.id,name:c.name,custom:true});});
@@ -1277,7 +1530,7 @@ function expectedOn(h,date){
 function autoVal(id,day){
   var h=day.health||{};
   if(id==='lift')return state.sessions.some(function(s){return s.date===day.date;});
-  if(id==='protein'){if(!(day.macros&&day.macros.length))return null;return macroTotals(day).p>=Math.round(state.macroT.p*0.95);}
+  if(id==='protein'){if(!(day.macros&&day.macros.length))return null;return macroTotals(day).p>=Math.round(activeTargets().p*0.95);}
   if(id==='steps')return h.steps!=null?h.steps>=state.hcfg.steps:null;
   if(id==='sleep')return h.sleepH!=null?h.sleepH>=state.hcfg.sleep:null;
   return null;
@@ -1295,7 +1548,7 @@ function habitDetail(hb,date){
     if(!expectedOn(hb,date))return 'Not planned this day'+(n?' · '+n+' logged':'');
     return (n?'Session logged':'Plan: '+PLAN_SHORT[state.plan[dowOf(date)]])+tail;
   }
-  if(hb.id==='protein'){var t=macroTotals(day);return day.macros&&day.macros.length?Math.round(t.p)+' of '+state.macroT.p+' g'+tail:'No food logged yet';}
+  if(hb.id==='protein'){var t=macroTotals(day);return day.macros&&day.macros.length?Math.round(t.p)+' of '+activeTargets().p+' g'+tail:'No food logged yet';}
   if(hb.id==='steps')return h.steps!=null?thou(h.steps)+' steps'+tail:'No step data yet';
   if(hb.id==='sleep')return h.sleepH!=null?r1(h.sleepH)+' h'+tail:'No sleep data yet';
   return st.manual?'Checked by you':'Tap to check off';
@@ -1474,11 +1727,12 @@ function setTarget(key,v){
   recalcGrams();
 }
 function renderFuel(){
-  var date=state.day,day=getDay(date),t=macroTotals(day),T=state.macroT;
+  var date=state.day,day=getDay(date),t=macroTotals(day),T=activeTargets();
   var recent=[],seen={};
   Object.keys(state.days).sort().reverse().slice(0,21).forEach(function(k){(state.days[k].macros||[]).forEach(function(m){var n=m.name.toLowerCase();if(!seen[n]&&recent.length<8){seen[n]=1;recent.push(m);}});});
-  var meters='<section class="card"><div><p class="label">Macros</p><h2>'+thou(t.k)+' kcal</h2></div>'+dayNav()+
-    bar4('Calories',t.k,T.k,'kcal',true)+bar4('Protein',t.p,T.p,'g',false)+bar4('Carbs',t.c,T.c,'g',true)+bar4('Fat',t.f,T.f,'g',true)+'</section>';
+  var meters='<section class="card" id="fuelMeters"><div><p class="label">Macros</p><h2>'+thou(t.k)+' kcal</h2></div>'+dayNav()+
+    '<div id="fuelMeterBars" class="stack">'+bar4('Calories',t.k,T.k,'kcal',true)+bar4('Protein',t.p,T.p,'g',false)+bar4('Carbs',t.c,T.c,'g',true)+bar4('Fat',t.f,T.f,'g',true)+'</div>'+
+    ((state.nutrition.mode!=='manual'&&!calcNutrition().ready)?'<p class="nutri-prompt">Complete the calorie and macro plan above to calculate your goal-based targets. Showing your existing targets for now.</p>':'')+'</section>';
   var form='<section class="card"><div><p class="label">Log food</p><h3>Add an entry</h3></div>'+
     '<div class="fl"><label class="label" for="fn">What did you eat</label><input class="fld" id="fn" type="text" maxlength="60" placeholder="Chicken burrito bowl" style="font-family:var(--body)"></div>'+
     '<div class="fgrid"><div class="fl"><label class="label" for="fp">Protein (g)</label><input class="fld" id="fp" type="number" inputmode="decimal" min="0"></div>'+
@@ -1513,11 +1767,13 @@ function renderFuel(){
     '<p class="note">The line marks your target. Average on logged days: '+thou(avgOf(days.filter(function(x){return x.k>0;}).map(function(x){return x.k;})))+' kcal, '+thou(avgOf(days.filter(function(x){return x.k>0;}).map(function(x){return x.p;})))+' g protein.</p>':'<p class="note">Log food on a few days to see your trend.</p>')+'</section>';
   var PP=getPct();
   function tin(id,lbl,key,val,step){return '<div class="fl"><label class="label" for="mt-'+id+'">'+lbl+'</label><input class="fld" id="mt-'+id+'" type="number" inputmode="decimal" min="0" step="'+(step||1)+'" data-macrot="'+key+'" value="'+val+'"></div>';}
-  var targets='<section class="card"><details data-k="mt"'+dOpen('mt')+'><summary class="sumline">Daily targets</summary><div class="stack" style="margin-top:10px"><p class="note">Set calories and a percent split, and grams are worked out for you. Or enter protein in grams and carbs and fat rebalance to keep the same calories.</p>'+
-    '<div class="fgrid">'+tin('k','Calories','k',T.k)+tin('pg','Protein (g)','pg',T.p)+'</div>'+
+  var targets='<section class="card"><details data-k="mt"'+dOpen('mt')+'><summary class="sumline">Daily targets</summary><div class="stack" style="margin-top:10px"><p class="note">'+
+    (state.nutrition.mode==='manual'?'Manual override is active. ':'These are your saved manual targets. Changing any of them switches to manual override. ')+
+    'Set calories and a percent split, and grams are worked out for you. Or enter protein in grams and carbs and fat rebalance to keep the same calories.</p>'+
+    '<div class="fgrid">'+tin('k','Calories','k',state.macroT.k)+tin('pg','Protein (g)','pg',state.macroT.p)+'</div>'+
     '<div class="fgrid">'+tin('pp','Protein %','pp',Math.round(PP.p))+tin('cp','Carbs %','cp',Math.round(PP.c))+tin('fp','Fat %','fp',Math.round(PP.f))+'</div>'+
-    '<p class="note mono">Targets: '+thou(T.k)+' kcal · P '+T.p+' g · C '+T.c+' g · F '+T.f+' g</p></div></details></section>';
-  return '<div class="stack">'+meters+form+recipes+entries+trend+targets+'</div>';
+    '<p class="note mono">Manual targets: '+thou(state.macroT.k)+' kcal · P '+state.macroT.p+' g · C '+state.macroT.c+' g · F '+state.macroT.f+' g</p></div></details></section>';
+  return '<div class="stack">'+nutritionCard()+meters+form+recipes+entries+trend+targets+'</div>';
 }
 
 /* body */
@@ -1583,9 +1839,14 @@ function metricCard(def,pts){
     blPill='<span class="pill '+cls+'">'+sign+esc(f(diff))+' '+esc(def.unit)+' vs baseline</span>';
   }
   var rows=pts.slice().reverse().map(function(p){return '<tr><td>'+esc(fmtShort(p.date))+'</td><td>'+esc(f(p.v))+' '+esc(def.unit)+'</td></tr>';}).join('');
+  var weightGoal=def.k==='weight'&&state.nutrition&&nutriValid('goal',state.nutrition.goal)?state.nutrition.goal:null;
+  if(weightGoal!=null){
+    var remaining=last.v-weightGoal;
+    blPill='<span class="pill neutral">Goal '+esc(f(weightGoal))+' lb'+(Math.abs(remaining)>=0.05?' · '+esc(f(Math.abs(remaining)))+' lb '+(remaining>0?'above':'below'):' · reached')+'</span>';
+  }
   return '<article class="card" aria-label="'+esc(def.name)+'"><div><h3>'+esc(def.name)+'</h3><p class="ex-meta">'+pts.length+' days of data</p></div>'+
     '<p class="bigrow"><span class="big">'+esc(f(last.v))+'</span><span class="unit">'+esc(def.unit)+' · '+esc(fmtShort(last.date))+'</span>'+(wk.length?'<span class="pill neutral">7-day avg '+esc(f(avgOf(wk)))+'</span>':'')+blPill+'</p>'+
-    chartSvg(e,pts,bl?{refs:[{v:bl.v,label:bl.label}]}:{})+
+    chartSvg(e,pts,weightGoal!=null?{refs:[{v:weightGoal,label:'Goal '+f(weightGoal)+' lb'}]}:bl?{refs:[{v:bl.v,label:bl.label}]}:{})+
     '<details class="tbl"><summary>Data table</summary><div class="scroll"><table class="dt"><thead><tr><th>Date</th><th>'+esc(def.name)+'</th></tr></thead><tbody>'+rows+'</tbody></table></div></details></article>';
 }
 function readinessTrendCard(n){
@@ -1661,6 +1922,114 @@ function muscleRecoveryCard(){
     rows+infillHtml+
     '<p class="note">Recovery estimates combine hours since each group was trained and recent 72-hour set load against your weekly minimums.</p></article>';
 }
+/* ---------- muscle recovery body map ---------- */
+function bmColor(rec){
+  if(rec<50){var a=Math.round(rec/50*100);return 'color-mix(in srgb,var(--bm-mid) '+a+'%,var(--bm-low))';}
+  if(rec<80){var b=Math.round((rec-50)/30*80);return 'color-mix(in srgb,var(--bm-high) '+b+'%,var(--bm-mid))';}
+  var c=80+Math.round((rec-80)/20*20);return 'color-mix(in srgb,var(--bm-high) '+c+'%,var(--bm-mid))';
+}
+function bmAgo(x){
+  if(x.hrsAgo==null)return 'Not trained yet';
+  if(x.hrsAgo<1)return '<1 hour';
+  return Math.round(x.hrsAgo)+' h';
+}
+function bmDetail(x){
+  if(!x)return '<p class="note">Tap a muscle to see its recovery and training details.</p>';
+  var name=x.m==='grip'?'Grip / forearms':x.name;
+  return '<div class="split"><strong>'+esc(name)+'</strong><span class="pill '+x.cls+'">'+x.rec+'% · '+esc(x.status)+'</span></div>'+
+    '<dl class="bm-stats"><div><dt>Time since trained</dt><dd>'+esc(bmAgo(x))+'</dd></div>'+
+    '<div><dt>Sets, last 72 h</dt><dd>'+x.sets72+'</dd></div>'+
+    '<div><dt>Sets, last 7 days</dt><dd>'+x.wkSets+' / '+x.min+'</dd></div></dl>'+
+    '<p class="note">'+(x.deficit>0?r1(x.deficit)+' more sets to reach the weekly minimum of '+x.min+'.':'Weekly minimum reached.')+' Secondary-muscle sets count as half a set.</p>';
+}
+function bodyMapHtml(where){
+  var data=muscleRecoveryData(),by={};
+  data.forEach(function(x){by[x.m]=x;});
+  var base='M100 48 L92 48 C92 57 90 60 80 62 C65 64 51 67 44 78 C39 87 39 97 37 108 C34 124 33 137 32 146 C28 160 23 178 20 195 C17 201 15 211 17 218 C18 225 24 227 28 224 C32 221 34 211 36 204 C42 187 48 169 52 153 C57 138 63 121 66 108 L68 122 C69 140 73 158 74 175 C74 185 70 197 68 209 C63 227 65 254 68 274 L73 307 C72 318 72 328 72 340 C72 357 76 378 79 391 C78 396 72 400 71 404 C70 409 77 410 84 409 C94 409 94 404 93 397 L93 386 C96 366 97 348 96 332 C95 323 96 316 97 307 C99 285 99 250 100 228 Z';
+  var limbsFore=['M33 150 C27 163 23 181 21 194 C25 199 32 200 35 197 C41 183 47 167 50 151 C44 148 38 147 33 150 Z'];
+  var front={
+    sdelt:['M66 66 C54 67 45 73 42 83 C39 92 38 103 40 112 C45 106 49 99 54 92 C59 84 63 75 66 66 Z'],
+    chest:['M98 76 C88 72 77 72 66 75 C62 84 63 99 67 110 C76 118 89 117 98 112 Z'],
+    biceps:['M49 108 C42 109 37 122 35 139 C34 146 38 149 43 149 C51 145 58 132 61 115 C58 110 54 107 49 108 Z'],
+    grip:limbsFore,
+    core:['M67 115 C71 119 76 121 79 121 L80 184 C76 187 74 181 73 174 C71 154 67 135 67 115 Z',
+          'M83 120 L98 117 L98 133 L83 134 Z','M83 138 L98 137 L98 153 L83 153 Z',
+          'M83 157 L98 157 L98 172 L84 172 Z','M84 176 L98 176 L98 199 C90 197 84 190 83 185 Z'],
+    quads:['M72 211 C65 227 66 252 70 274 C72 290 75 301 80 306 C84 295 82 271 83 251 C84 234 83 220 81 211 Z',
+               'M84 211 C87 220 96 225 97 237 C98 258 96 280 94 295 C91 303 87 308 83 307 C86 290 87 265 87 245 C87 231 86 220 84 211 Z',
+               'M96 284 C99 290 97 303 92 308 C89 311 85 311 84 309 C90 303 94 296 96 284 Z']
+  };
+  var back={
+    back:['M98 52 C96 59 92 62 82 64 L63 68 C70 73 77 79 82 85 C88 92 93 102 98 111 Z',
+          'M62 75 C65 82 69 86 73 88 C66 94 65 108 67 123 C70 143 77 159 87 167 L98 147 L98 115 C89 108 82 96 76 87 Z',
+          'M79 88 C86 99 92 108 98 114 L98 139 C92 132 82 114 77 99 Z',
+          'M87 171 L98 151 L98 188 L78 188 C78 181 82 175 87 171 Z'],
+    rdelt:['M66 69 C54 68 45 74 42 83 C39 92 38 103 40 112 C46 106 52 98 58 93 C64 86 69 80 72 76 Z'],
+    triceps:['M46 110 C40 113 36 125 34 140 C33 147 37 150 43 150 C51 146 58 132 61 116 C57 112 54 107 51 105 Z'],
+    grip:limbsFore,
+    glutes:['M72 190 C68 198 67 211 70 222 C75 232 89 233 98 226 L98 194 C90 191 81 189 72 190 Z'],
+    hams:['M70 226 C65 241 67 267 71 285 L77 307 C81 299 83 279 83 260 L84 234 C79 233 74 230 70 226 Z',
+          'M87 235 L98 230 C98 253 97 283 94 304 L90 309 C86 295 86 278 86 261 Z'],
+    calves:['M74 323 C71 334 72 349 75 362 L81 386 C84 371 85 354 85 339 C84 329 79 323 74 323 Z',
+            'M88 324 C87 337 87 358 85 385 L91 384 C95 368 97 350 96 337 C95 329 92 324 88 324 Z']
+  };
+  function mirror(d){
+    var n=0;
+    return d.replace(/-?\d+(?:\.\d+)?/g,function(v){return String(n++%2===0?200-Number(v):v);});
+  }
+  function figure(parts,offset,label){
+    var out='<g transform="translate('+offset+' 0)">'+
+      '<ellipse class="bm-base" cx="100" cy="29" rx="14.5" ry="19"/>'+
+      '<path class="bm-base" d="'+base+'"/><path class="bm-base" d="'+mirror(base)+'"/>';
+    if(label==='Front'){
+      var frontDelt='M82 65 C75 66 71 67 69 68 C65 79 60 89 54 98 L61 104 C63 92 64 82 66 74 C71 72 77 71 83 71 Z';
+      [frontDelt,mirror(frontDelt)].forEach(function(d){out+='<path d="'+d+'" style="fill:var(--bm-base);stroke:var(--bm-edge);stroke-width:1.5"/>';});
+    }
+    Object.keys(parts).forEach(function(m){
+      var x=by[m],name=m==='grip'?'Grip / forearms':MUSCLES[m];
+      var paths=parts[m].map(function(d){return '<path d="'+d+'"/><path d="'+mirror(d)+'"/>';}).join('');
+      out+='<g class="bm-m'+(state.bmSel===m?' sel':'')+'" data-bm="'+m+'" role="button" tabindex="0" aria-pressed="'+(state.bmSel===m)+'" aria-label="'+esc(label+' '+name+', '+x.rec+'% recovered, '+x.status)+'" fill="'+(x.rec>=80?'#38A56A':x.rec>=50?'#E2A52F':'#D9544B')+'" style="fill:'+bmColor(x.rec)+'"><title>'+esc(name+' · '+x.rec+'% · '+x.status)+'</title>'+paths+'</g>';
+    });
+    out+='<text class="bm-label" x="100" y="430" text-anchor="middle">'+label+'</text></g>';
+    return out;
+  }
+  var sel=state.bmSel&&by[state.bmSel]?by[state.bmSel]:null;
+  var inner='<svg class="bodymap" viewBox="0 0 410 438" role="group" aria-label="Front and back muscle recovery map">'+figure(front,0,'Front')+figure(back,210,'Back')+'</svg>'+
+    '<div class="bm-gradient" aria-hidden="true"></div>'+
+    '<div class="bm-legend"><span><i style="background:var(--bm-low)"></i>Fatigued &lt;50%</span><span><i style="background:var(--bm-mid)"></i>Recovering 50–79%</span><span><i style="background:var(--bm-high)"></i>Fresh 80–100%</span></div>'+
+    (!state.sessions.length?'<p class="note bm-empty">No workouts logged yet. Every muscle is shown as fresh until you save a session.</p>':'')+
+    '<div class="bm-detail" aria-live="polite">'+bmDetail(sel)+'</div>'+
+    '<div class="fl"><label class="sr" for="bm-'+where+'">Choose a muscle</label><select class="fld bm-select" id="bm-'+where+'" aria-label="Choose a muscle"><option value="">Choose a muscle…</option>'+
+    Object.keys(MUSCLES).map(function(m){return '<option value="'+m+'"'+(state.bmSel===m?' selected':'')+'>'+esc(m==='grip'?'Grip / forearms':MUSCLES[m])+'</option>';}).join('')+'</select></div>';
+  if(where==='workout'){
+    return '<details class="bm-workout" data-body-map="workout" data-k="bmwork"'+(state.openD.bmwork===false?'':' open')+'><summary class="sumline">Muscle recovery map</summary><div class="bm-inner">'+inner+'</div></details>';
+  }
+  return '<section class="card" data-body-map="body" aria-label="Muscle recovery map"><div><p class="label">Recovery</p><h2>Muscle recovery map</h2></div>'+inner+'</section>';
+}
+function selectBodyMuscle(m){
+  state.bmSel=m&&MUSCLES[m]?m:null;
+  var x=state.bmSel?muscleRecoveryData().filter(function(d){return d.m===state.bmSel;})[0]:null;
+  Array.prototype.forEach.call(document.querySelectorAll('[data-body-map]'),function(root){
+    root.querySelector('.bm-detail').innerHTML=bmDetail(x);
+    root.querySelector('.bm-select').value=state.bmSel||'';
+    Array.prototype.forEach.call(root.querySelectorAll('[data-bm]'),function(g){
+      var on=g.getAttribute('data-bm')===state.bmSel;
+      g.classList.toggle('sel',on);g.setAttribute('aria-pressed',String(on));
+    });
+  });
+}
+document.addEventListener('click',function(ev){
+  var g=ev.target.closest&&ev.target.closest('[data-bm]');
+  if(g)selectBodyMuscle(g.getAttribute('data-bm'));
+});
+document.addEventListener('keydown',function(ev){
+  var g=ev.target.closest&&ev.target.closest('[data-bm]');
+  if(g&&(ev.key==='Enter'||ev.key===' ')){ev.preventDefault();selectBodyMuscle(g.getAttribute('data-bm'));}
+});
+document.addEventListener('change',function(ev){
+  var t=ev.target;if(t&&t.classList&&t.classList.contains('bm-select'))selectBodyMuscle(t.value);
+});
+
 function renderBody(){
   var date=state.day,h=healthOn(date),rd=readinessFor(date),note='';
   if(!rd){for(var i=1;i<=7;i++){var d2=addDays(date,-i),r2=readinessFor(d2);if(r2){rd=r2;note='Using data from '+fmt(d2)+'.';break;}}}
@@ -1684,7 +2053,7 @@ function renderBody(){
   var n=state.hwin,rt=readinessTrendCard(n),tr=METRICS.map(function(d){var p=metricPts(d,n);return p.length?metricCard(d,p):'';}).join('');
   var hasTrends=Boolean(rt||tr);
   var trends=hasTrends?'<section class="card"><div><p class="label">Trends</p><h3>Body and recovery</h3></div>'+chipRow('hwin',[[14,'14 days'],[30,'30 days'],[90,'90 days']],state.hwin)+'</section>'+rt+tr:'';
-  return '<div class="stack">'+ready+mrec+trends+form+imp+'</div>';
+  return '<div class="stack">'+bodyMapHtml('body')+ready+mrec+trends+form+imp+'</div>';
 }
 
 /* import */
@@ -1921,6 +2290,14 @@ function hClick(act,b,v){
   if(act==='pview'){state.pview=v;render();return true;}
   if(act==='import'){doImport(document.getElementById('impText').value);return true;}
   if(act==='exportbackup'){exportBackup();return true;}
+  if(act==='numode'){
+    if(v==='auto'||v==='manual'){if(document.getElementById('nuForm'))readNutritionForm(false);state.nutrition.mode=v;if(v==='manual')state.openD.mt=true;savePrefs();render();}
+    return true;
+  }
+  if(act==='nuobj'){
+    if(['cut','maintain','gain'].indexOf(v)>-1){if(document.getElementById('nuForm'))readNutritionForm(false);state.nutrition.objective=v;state.openD.nutri=true;savePrefs();render();}
+    return true;
+  }
   if(act==='buildgaps'){state.focus='gaps';state.builderOpen=false;build();go('today');return true;}
   return false;
 }
@@ -1931,7 +2308,7 @@ document.addEventListener('change',function(ev){
   if(t.dataset.hcfg){var n=parseFloat(t.value);if(n>0){state.hcfg[t.dataset.hcfg]=n;savePrefs();}render();return;}
   if(t.dataset.hoff){var off=state.hcfg.off||[],i=off.indexOf(t.dataset.hoff);if(t.checked&&i>-1)off.splice(i,1);if(!t.checked&&i<0)off.push(t.dataset.hoff);state.hcfg.off=off;savePrefs();render();return;}
   if(t.dataset.rsv){state.rsv[t.dataset.rsv]=parseFloat(t.value)||1;render();return;}
-  if(t.dataset.macrot){var m=parseFloat(t.value);if(m>=0){setTarget(t.dataset.macrot,m);savePrefs();}render();return;}
+  if(t.dataset.macrot){var m=parseFloat(t.value);if(m>=0){state.nutrition.mode='manual';setTarget(t.dataset.macrot,m);savePrefs();}render();return;}
   if(t.dataset.hf){
     var k=t.dataset.hf,val=t.value===''?null:parseFloat(t.value);
     editDay(state.day,function(d){if(val==null||!isFinite(val))delete d.health[k];else d.health[k]=val;});render();return;
